@@ -8,9 +8,9 @@ from gracklepy.utilities.physical_constants import mass_hydrogen_cgs
 # PROJECT_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = Path("./")
 GRACKLE_DATA_FILE = PROJECT_DIR / "CloudyData_UVB=HM2012.h5"
-PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_training_data_merged_10000.h5"
-VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_validate_data.h5"  # Set to None to generate validation trajectories on the fly.
-OUTPUT_DIR = PROJECT_DIR / "trained_results_v4_a"
+PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_training_data_5000_b.h5"
+VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_validate_data.h5"  # Set to None to generate validation trajectories on the fly.
+OUTPUT_DIR = PROJECT_DIR / "trained_results_v5_a"
 
 # -----------------------------------------------------------------------------
 # Grackle code units / fixed physics
@@ -51,9 +51,11 @@ TRAJECTORY_KWARGS = {
 }
 
 INTERPOLATION_KWARGS = {
-    "n_times": 128,
-    "spacing": "uniform",
+    "n_times": 160,
+    "spacing": "piecewise-uniform",
     "method": "pchip",
+    "split_time": 0.05,
+    "n_early": 32,
 }
 
 # -----------------------------------------------------------------------------
@@ -77,10 +79,10 @@ FRACTION_NORM_MAX = 2.0
 # -----------------------------------------------------------------------------
 # Dataset / training settings
 # -----------------------------------------------------------------------------
-PRECOMPUTE_N_TRAJECTORIES = 100
-PRECOMPUTE_SEED = 65438
+PRECOMPUTE_N_TRAJECTORIES = 5000
+# PRECOMPUTE_SEED = 65438
 # PRECOMPUTE_SEED = 13874358
-# PRECOMPUTE_SEED = 1314520
+PRECOMPUTE_SEED = 1314520
 # PRECOMPUTE_SEED = 1234
 # PRECOMPUTE_SEED = 8925
 

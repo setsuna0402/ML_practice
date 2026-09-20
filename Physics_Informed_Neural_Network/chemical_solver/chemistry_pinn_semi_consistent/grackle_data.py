@@ -393,6 +393,8 @@ def interpolate_trajectory(
     spacing="uniform",
     method="pchip",
     log_start_time=None,
+    split_time=None,
+    n_early=None,
 ):
     """Interpolate one adaptive trajectory onto a time grid.
 
@@ -402,16 +404,22 @@ def interpolate_trajectory(
         One trajectory returned by :func:`generate_grackle_trajectory`.
     n_times : int
         Number of output times, including both endpoints.
-    spacing : {"uniform", "log-uniform"}
-        Time-grid spacing. A log-uniform grid includes ``t=0`` explicitly,
-        followed by logarithmically spaced positive times. By default, the
-        first positive adaptive sample is used as the lower log-grid limit.
+    spacing : {"uniform", "log-uniform", "piecewise-uniform"}
+        Time-grid spacing. ``piecewise-uniform`` uses a dense uniform grid
+        before ``split_time`` and a coarser uniform grid afterwards. This is
+        intended to resolve rapid early-time chemistry without the extreme
+        interval variation of a logarithmic grid.
     method : {"linear", "cubic", "pchip"}
         Interpolation method used for every trajectory field.
     log_start_time : float or None
-        Positive lower limit for the log-uniform grid. If ``None``, use the
-        first positive trajectory time, or ``final_time / 10`` for a
-        two-sample trajectory.
+        Positive lower limit for the log-uniform grid.
+    split_time : float or None
+        Boundary between the early and late uniform regions when
+        ``spacing="piecewise-uniform"``.
+    n_early : int or None
+        Number of samples allocated to ``[start_time, split_time)``.
+        The remaining ``n_times - n_early`` points sample
+        ``[split_time, final_time]`` including both split and final time.
 
     Returns
     -------
@@ -421,8 +429,10 @@ def interpolate_trajectory(
     """
     if not isinstance(n_times, (int, np.integer)) or n_times < 2:
         raise ValueError("n_times must be an integer >= 2")
-    if spacing not in {"uniform", "log-uniform"}:
-        raise ValueError("spacing must be 'uniform' or 'log-uniform'")
+    if spacing not in {"uniform", "log-uniform", "piecewise-uniform"}:
+        raise ValueError(
+            "spacing must be 'uniform', 'log-uniform', or 'piecewise-uniform'"
+        )
     if method not in {"linear", "cubic", "pchip"}:
         raise ValueError("method must be 'linear', 'cubic', or 'pchip'")
 
@@ -436,6 +446,66 @@ def interpolate_trajectory(
     final_time = old_time[-1]
     if spacing == "uniform":
         new_time = np.linspace(start_time, final_time, n_times)
+
+    elif spacing == "piecewise-uniform":
+        # These parameters are meaningful only for piecewise-uniform spacing.
+        # For every other spacing mode they are ignored completely.
+        if split_time is None:
+            raise ValueError(
+                "spacing='piecewise-uniform' requires 'split_time'"
+            )
+        if n_early is None:
+            raise ValueError(
+                "spacing='piecewise-uniform' requires 'n_early'"
+            )
+
+        split_time = float(split_time)
+
+        if not isinstance(n_early, (int, np.integer)):
+            raise ValueError(
+                "n_early must be an integer when "
+                "spacing='piecewise-uniform'"
+            )
+        n_early = int(n_early)
+
+        if not (start_time < split_time < final_time):
+            raise ValueError(
+                "split_time must satisfy "
+                "start_time < split_time < final_time; "
+                f"got start_time={start_time}, "
+                f"split_time={split_time}, "
+                f"final_time={final_time}"
+            )
+
+        if not (1 < n_early < n_times):
+            raise ValueError(
+                "n_early must satisfy 1 < n_early < n_times; "
+                f"got n_early={n_early}, n_times={n_times}"
+            )
+
+        if n_times - n_early < 2:
+            raise ValueError(
+                "piecewise-uniform sampling must leave at least "
+                "two points for the late-time region; "
+                f"got n_times={n_times}, n_early={n_early}"
+            )
+
+        # Early region excludes split_time; late region includes split_time
+        # and final_time. This gives exactly n_times unique samples.
+        early_grid = np.linspace(
+            start_time,
+            split_time,
+            n_early,
+            endpoint=False,
+        )
+        late_grid = np.linspace(
+            split_time,
+            final_time,
+            n_times - n_early,
+            endpoint=True,
+        )
+        new_time = np.concatenate((early_grid, late_grid))
+
     else:
         if start_time < 0.0 or final_time <= 0.0:
             raise ValueError("log-uniform time requires t >= 0 and final time > 0")
@@ -935,10 +1005,35 @@ def generate_precomputed_dataset(
         meta.attrs["value_names"] = np.asarray(VALUE_NAMES, dtype="S")
 
         if interpolation_kwargs is not None:
-            if "spacing" in interpolation_kwargs:
-                meta.attrs["value_spacing"] = str(interpolation_kwargs["spacing"])
+            spacing = interpolation_kwargs.get("spacing", "uniform")
+
+            meta.attrs["value_spacing"] = str(spacing)
+
             if "method" in interpolation_kwargs:
-                meta.attrs["interpolation_method"] = str(interpolation_kwargs["method"])
+                meta.attrs["interpolation_method"] = str(
+                    interpolation_kwargs["method"]
+                )
+
+            # Piecewise-only metadata. If spacing is not piecewise-uniform,
+            # split_time/n_early are deliberately ignored even if present.
+            if spacing == "piecewise-uniform":
+                if "split_time" not in interpolation_kwargs:
+                    raise ValueError(
+                        "spacing='piecewise-uniform' requires "
+                        "'split_time' in interpolation_kwargs"
+                    )
+                if "n_early" not in interpolation_kwargs:
+                    raise ValueError(
+                        "spacing='piecewise-uniform' requires "
+                        "'n_early' in interpolation_kwargs"
+                    )
+
+                meta.attrs["value_split_time"] = float(
+                    interpolation_kwargs["split_time"]
+                )
+                meta.attrs["value_n_early"] = int(
+                    interpolation_kwargs["n_early"]
+                )
 
         if include_pde:
             meta.attrs["pde_sampling"] = "value_midpoints"
