@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""
+Calculate value residuals only for ChemistryPINN using the original
+precomputed dataset time points.
+
+No PDE residuals, JVP, autograd time derivatives, /pde data, dense resampling,
+or interpolation are used.
+
+Residual = PINN - Grackle.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+
+from config import VALIDATION_DATA_FILE, INTERPOLATION_KWARGS
+from grackle_data import load_precomputed_dataset
+from normalisation import normalise_inputs, normalise_outputs, denormalise_outputs
+from pinn_model import ChemistryPINN_residual
+
+FEATURE_NAMES = ("HI", "HeI", "HeII", "u")
+
+MODEL_HIDDEN_DIM = 64
+MODEL_N_HIDDEN_LAYERS = 4
+MODEL_TIME_SCALE = 1.0
+
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Calculate HI/HeI/HeII/u value residuals at precomputed dataset times."
+    )
+    parser.add_argument("-I", "--checkpoint", type=Path, required=True)
+    parser.add_argument("-D", "--data", type=Path, default=VALIDATION_DATA_FILE)
+    parser.add_argument(
+        "-O", "--output-dir", type=Path, default=Path("./trained_results_v8_a_lhs/physical_residual_results_epoch_9980")
+    )
+    parser.add_argument("--max-trajectories", type=int, default=None)
+    parser.add_argument(
+        "--physical",
+        action="store_true",
+        help="Calculate residuals in physical space instead of normalized space.",
+    )
+    return parser.parse_args()
+
+
+def select_device() -> torch.device:
+    if torch.cuda.is_available():
+        print("Using CUDA")
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        print("Using MPS")
+        return torch.device("mps")
+    print("Using CPU")
+    return torch.device("cpu")
+
+
+def load_model(checkpoint_path: Path, device: torch.device) -> ChemistryPINN:
+    model = ChemistryPINN_residual(
+        hidden_dim=MODEL_HIDDEN_DIM,
+        n_blocks=MODEL_N_HIDDEN_LAYERS,
+    ).to(device)
+
+
+    state = torch.load(checkpoint_path, map_location=device)
+    if isinstance(state, dict) and "model_state_dict" in state:
+        state_dict = state["model_state_dict"]
+    elif isinstance(state, dict) and "state_dict" in state:
+        state_dict = state["state_dict"]
+    else:
+        state_dict = state
+
+    model.load_state_dict(state_dict)
+    model.eval()
+    return model
+
+
+
+
+def make_model_inputs(source_inputs: np.ndarray) -> np.ndarray:
+    """Return model inputs at the original precomputed trajectory times."""
+    return np.asarray(source_inputs, dtype=np.float64).copy()
+
+
+@torch.no_grad()
+def predict(
+    model: ChemistryPINN,
+    dense_inputs_phys: np.ndarray,
+    device: torch.device,
+) -> tuple[np.ndarray, np.ndarray]:
+    x_norm = normalise_inputs(dense_inputs_phys)
+    x = torch.as_tensor(x_norm, dtype=torch.float32, device=device)
+
+    y_norm_t = model(x)
+    y_phys_t = denormalise_outputs(y_norm_t)
+
+    return y_norm_t.cpu().numpy(), y_phys_t.cpu().numpy()
+
+
+def print_statistics(residuals: np.ndarray) -> None:
+    print()
+    print("=" * 90)
+    print("Value residual statistics")
+    print("=" * 90)
+
+    for i, name in enumerate(FEATURE_NAMES):
+        r = residuals[:, i]
+        a = np.abs(r)
+        print(f"\n{name}")
+        print(f"  mean      = {np.mean(r):.6e}")
+        print(f"  std       = {np.std(r):.6e}")
+        print(f"  min       = {np.min(r):.6e}")
+        print(f"  max       = {np.max(r):.6e}")
+        print(f"  mean|r|   = {np.mean(a):.6e}")
+        print(f"  std|r|    = {np.std(a):.6e}")
+        print(f"  min|r|    = {np.min(a):.6e}")
+        print(f"  max|r|    = {np.max(a):.6e}")
+
+
+
+def save_absolute_residual_histograms(
+    residuals: np.ndarray,
+    output_dir: Path,
+    residual_space: str,
+) -> None:
+    """Save absolute-residual histograms for HI, HeI, HeII, and u."""
+    fig, axes = plt.subplots(2, 2, figsize=(13, 9))
+    axes = axes.ravel()
+
+    for i, (axis, name) in enumerate(zip(axes, FEATURE_NAMES)):
+        abs_residual = np.abs(residuals[:, i])
+        positive = abs_residual[abs_residual > 0.0]
+
+        if len(positive) > 0:
+            bins = np.geomspace(positive.min(), positive.max(), 50,)
+
+            axis.hist(positive, bins=bins, density=True, alpha=0.8)
+
+            axis.set_xscale("log")
+            axis.set_yscale("log")
+            # axis.hist(abs_residual, bins=50, density=True, alpha=0.8,)
+            axis.set_title(f"{name} absolute residual")
+            axis.set_xlabel("|PINN - Grackle|")
+            axis.set_ylabel("Probability density")
+            axis.grid(True, alpha=0.25)
+
+    fig.suptitle(f"Absolute residual distributions ({residual_space} space)")
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
+    fig.savefig(output_dir / "histogram_absolute_residuals.png", dpi=180)
+    plt.close(fig)
+
+
+def save_trajectory_plot(
+    trajectory_index: int,
+    time: np.ndarray,
+    residual: np.ndarray,
+    output_dir: Path,
+    residual_space: str,
+) -> None:
+    fig, axes = plt.subplots(2, 2, figsize=(13, 9), sharex=True)
+    axes = axes.ravel()
+
+    for i, (axis, name) in enumerate(zip(axes, FEATURE_NAMES)):
+        axis.plot(time[0:], residual[0:, i], 'o', markersize=1.0)
+        axis.axhline(0.0, linewidth=0.8)
+        axis.set_title(f"{name} residual")
+        axis.set_ylabel("PINN - Grackle")
+        axis.grid(True, alpha=0.25)
+
+    axes[2].set_xlabel("Time [code units]")
+    axes[3].set_xlabel("Time [code units]")
+
+    fig.suptitle(
+        f"Trajectory {trajectory_index} value residuals ({residual_space} space)"
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
+    fig.savefig(output_dir / f"trajectory_{trajectory_index:05d}.png", dpi=160)
+    plt.close(fig)
+
+
+def main() -> None:
+    args = parse_args()
+
+    if args.data is None:
+        raise ValueError("Validation data path must be provided.")
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    trajectory_dir = args.output_dir / "trajectory_residuals"
+    trajectory_dir.mkdir(parents=True, exist_ok=True)
+
+    device = select_device()
+    model = load_model(args.checkpoint, device)
+
+    # Value data only. No include_pde=True.
+    X_raw, Y_raw = load_precomputed_dataset(args.data)
+
+    n_value_times = int(INTERPOLATION_KWARGS["n_times"])
+    if X_raw.shape[0] % n_value_times != 0:
+        raise ValueError(
+            f"Number of rows ({X_raw.shape[0]}) is not divisible by "
+            f"n_times={n_value_times}."
+        )
+
+    n_trajectories = X_raw.shape[0] // n_value_times
+    if args.max_trajectories is not None:
+        n_trajectories = min(n_trajectories, args.max_trajectories)
+
+    all_residuals = []
+    all_times = []
+
+    for traj in range(n_trajectories):
+        start = traj * n_value_times
+        stop = start + n_value_times
+
+        X_traj = X_raw[start:stop]
+        Y_traj_phys = Y_raw[start:stop]
+        source_time = X_traj[:, 0]
+
+        # Use the original precomputed trajectory points directly.
+        # No resampling or interpolation is performed.
+        X_model_phys = make_model_inputs(X_traj)
+        Y_pinn_norm, Y_pinn_phys = predict(model, X_model_phys, device)
+
+        if args.physical:
+            Y_grackle = Y_traj_phys
+            Y_pinn = Y_pinn_phys
+            residual_space = "physical"
+        else:
+            Y_grackle = normalise_outputs(Y_traj_phys)
+            Y_pinn = Y_pinn_norm
+            residual_space = "normalized"
+
+        residual = Y_pinn - Y_grackle
+        all_residuals.append(residual)
+        all_times.append(source_time)
+
+        save_trajectory_plot(
+            traj,
+            source_time,
+            residual,
+            trajectory_dir,
+            residual_space,
+        )
+
+    residuals = np.concatenate(all_residuals, axis=0)
+    times = np.stack(all_times, axis=0)
+
+    print_statistics(residuals)
+    save_absolute_residual_histograms(
+        residuals,
+        args.output_dir,
+        residual_space,
+    )
+
+    np.save(args.output_dir / "value_residuals.npy", residuals)
+    np.save(args.output_dir / "residual_times.npy", times)
+
+    print()
+    print(f"Processed trajectories: {n_trajectories}")
+    print(f"Times per trajectory:   {n_value_times}")
+    print("Time sampling:          original precomputed dataset")
+    print(f"Saved to:               {args.output_dir}")
+
+
+if __name__ == "__main__":
+    main()

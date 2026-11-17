@@ -25,6 +25,7 @@ specific energy u : code units (decided by gracklepy, code_length^2 / code_time^
 import numpy as np
 import h5py
 from scipy.interpolate import CubicSpline, PchipInterpolator
+from scipy.stats import qmc
 
 from gracklepy import chemistry_data
 from gracklepy.utilities.physical_constants import (
@@ -396,43 +397,28 @@ def interpolate_trajectory(
     split_time=None,
     n_early=None,
 ):
-    """Interpolate one adaptive trajectory onto a time grid.
+    """Interpolate one adaptive trajectory onto a fixed time grid.
 
-    Parameters
-    ----------
-    data : dict[str, np.ndarray]
-        One trajectory returned by :func:`generate_grackle_trajectory`.
-    n_times : int
-        Number of output times, including both endpoints.
-    spacing : {"uniform", "log-uniform", "piecewise-uniform"}
-        Time-grid spacing. ``piecewise-uniform`` uses a dense uniform grid
-        before ``split_time`` and a coarser uniform grid afterwards. This is
-        intended to resolve rapid early-time chemistry without the extreme
-        interval variation of a logarithmic grid.
-    method : {"linear", "cubic", "pchip"}
-        Interpolation method used for every trajectory field.
-    log_start_time : float or None
-        Positive lower limit for the log-uniform grid.
-    split_time : float or None
-        Boundary between the early and late uniform regions when
-        ``spacing="piecewise-uniform"``.
-    n_early : int or None
-        Number of samples allocated to ``[start_time, split_time)``.
-        The remaining ``n_times - n_early`` points sample
-        ``[split_time, final_time]`` including both split and final time.
+    Supported spacing modes are:
+    - "uniform"
+    - "log-uniform"
+    - "piecewise-uniform"
 
-    Returns
-    -------
-    dict[str, np.ndarray]
-        A copy of ``data`` with every trajectory-length field interpolated
-        onto the new time grid. Scalar metadata, if present, is copied.
+    For piecewise-uniform sampling, ``n_early`` points are placed in
+    [start_time, split_time), and the remaining points are placed uniformly
+    from ``split_time`` through ``final_time``. The split point itself belongs
+    to the late-time grid, so the total number of points remains exactly
+    ``n_times``.
     """
     if not isinstance(n_times, (int, np.integer)) or n_times < 2:
         raise ValueError("n_times must be an integer >= 2")
-    if spacing not in {"uniform", "log-uniform", "piecewise-uniform"}:
+
+    valid_spacing = {"uniform", "log-uniform", "piecewise-uniform"}
+    if spacing not in valid_spacing:
         raise ValueError(
             "spacing must be 'uniform', 'log-uniform', or 'piecewise-uniform'"
         )
+
     if method not in {"linear", "cubic", "pchip"}:
         raise ValueError("method must be 'linear', 'cubic', or 'pchip'")
 
@@ -444,54 +430,54 @@ def interpolate_trajectory(
 
     start_time = old_time[0]
     final_time = old_time[-1]
+
     if spacing == "uniform":
         new_time = np.linspace(start_time, final_time, n_times)
 
-    elif spacing == "piecewise-uniform":
-        # These parameters are meaningful only for piecewise-uniform spacing.
-        # For every other spacing mode they are ignored completely.
-        if split_time is None:
+    elif spacing == "log-uniform":
+        if start_time < 0.0 or final_time <= 0.0:
             raise ValueError(
-                "spacing='piecewise-uniform' requires 'split_time'"
+                "log-uniform time requires t >= 0 and final time > 0"
             )
-        if n_early is None:
+
+        if log_start_time is None:
+            positive_start = old_time[1] if start_time == 0.0 else start_time
+            if positive_start >= final_time:
+                positive_start = final_time / 10.0
+        else:
+            positive_start = float(log_start_time)
+
+        if positive_start <= 0.0 or positive_start > final_time:
             raise ValueError(
-                "spacing='piecewise-uniform' requires 'n_early'"
+                "log_start_time must be positive and <= final time"
+            )
+
+        positive_grid = np.geomspace(
+            positive_start,
+            final_time,
+            n_times - 1,
+        )
+        new_time = np.concatenate(([start_time], positive_grid))
+
+    else:
+        if split_time is None or n_early is None:
+            raise ValueError(
+                "piecewise-uniform spacing requires split_time and n_early"
             )
 
         split_time = float(split_time)
-
-        if not isinstance(n_early, (int, np.integer)):
-            raise ValueError(
-                "n_early must be an integer when "
-                "spacing='piecewise-uniform'"
-            )
         n_early = int(n_early)
 
         if not (start_time < split_time < final_time):
             raise ValueError(
-                "split_time must satisfy "
-                "start_time < split_time < final_time; "
-                f"got start_time={start_time}, "
-                f"split_time={split_time}, "
-                f"final_time={final_time}"
+                "split_time must lie strictly between start_time and final_time"
             )
 
-        if not (1 < n_early < n_times):
+        if n_early < 1 or n_early >= n_times:
             raise ValueError(
-                "n_early must satisfy 1 < n_early < n_times; "
-                f"got n_early={n_early}, n_times={n_times}"
+                "n_early must satisfy 1 <= n_early < n_times"
             )
 
-        if n_times - n_early < 2:
-            raise ValueError(
-                "piecewise-uniform sampling must leave at least "
-                "two points for the late-time region; "
-                f"got n_times={n_times}, n_early={n_early}"
-            )
-
-        # Early region excludes split_time; late region includes split_time
-        # and final_time. This gives exactly n_times unique samples.
         early_grid = np.linspace(
             start_time,
             split_time,
@@ -502,23 +488,8 @@ def interpolate_trajectory(
             split_time,
             final_time,
             n_times - n_early,
-            endpoint=True,
         )
         new_time = np.concatenate((early_grid, late_grid))
-
-    else:
-        if start_time < 0.0 or final_time <= 0.0:
-            raise ValueError("log-uniform time requires t >= 0 and final time > 0")
-        if log_start_time is None:
-            positive_start = old_time[1] if start_time == 0.0 else start_time
-            if positive_start >= final_time:
-                positive_start = final_time / 10.0
-        else:
-            positive_start = float(log_start_time)
-        if positive_start <= 0.0 or positive_start > final_time:
-            raise ValueError("log_start_time must be positive and <= final time")
-        positive_grid = np.geomspace(positive_start, final_time, n_times - 1)
-        new_time = np.concatenate(([start_time], positive_grid))
 
     if method == "linear":
         interpolate = lambda values: np.interp(new_time, old_time, values)
@@ -557,6 +528,141 @@ def _log_uniform(rng, low, high):
     if low <= 0.0 or high <= 0.0:
         raise ValueError("log-uniform limits must be positive")
     return 10.0 ** rng.uniform(np.log10(low), np.log10(high))
+
+
+LHS_PARAMETER_NAMES = (
+    "density",
+    "temperature",
+    "Gamma_HI",
+    "Gamma_HeI",
+    "Gamma_HeII",
+    "pi_HI",
+    "pi_HeI",
+    "pi_HeII",
+)
+
+LHS_RANGE_KEYS = (
+    "density_range",
+    "temperature_range",
+    "Gamma_HI_range",
+    "Gamma_HeI_range",
+    "Gamma_HeII_range",
+    "pi_HI_range",
+    "pi_HeI_range",
+    "pi_HeII_range",
+)
+
+
+def _resolve_sampling_configuration(code_density, sampler_kwargs=None):
+    """Resolve parameter ranges and fixed trajectory settings once."""
+    kwargs = {} if sampler_kwargs is None else dict(sampler_kwargs)
+
+    ranges = {}
+    for key in LHS_RANGE_KEYS:
+        low, high = kwargs.pop(key, SAMPLER_RANGES[key])
+        if low <= 0.0 or high <= 0.0:
+            raise ValueError("{} must contain positive limits".format(key))
+        if low >= high:
+            raise ValueError("{} must satisfy low < high".format(key))
+        ranges[key] = (float(low), float(high))
+
+    fixed = {"code_density": code_density}
+    trajectory_keys = (
+        "final_time",
+        "max_change_HII",
+        "cooling_fraction",
+        "max_timestep",
+        "initial_max_change_HII",
+        "relaxation",
+        "relax_fraction",
+        "tolerance",
+        "max_iterations",
+        "flag_debug",
+    )
+
+    for key in trajectory_keys:
+        if key in kwargs:
+            fixed[key] = kwargs.pop(key)
+        elif key in TRAJECTORY_KWARGS:
+            fixed[key] = TRAJECTORY_KWARGS[key]
+
+    fixed["grackle_data_file"] = kwargs.pop("grackle_data_file", None)
+
+    if kwargs:
+        raise TypeError(
+            "Unknown sampler_kwargs: {}".format(", ".join(sorted(kwargs)))
+        )
+
+    return ranges, fixed
+
+
+def generate_parameter_sets(
+    n_trajectories,
+    *,
+    code_density,
+    rng=None,
+    seed=None,
+    sampler_kwargs=None,
+    sampling_method="random",
+):
+    """Generate trajectory parameter dictionaries using random or LHS sampling.
+
+    ``random`` preserves the original independent log-uniform sampling.
+    ``lhs`` uses one Latin Hypercube in the same eight-dimensional log10 space.
+    """
+    if n_trajectories < 1:
+        raise ValueError("n_trajectories must be >= 1")
+
+    rng = np.random.default_rng(seed) if rng is None else rng
+    sampler_kwargs = {} if sampler_kwargs is None else dict(sampler_kwargs)
+
+    if sampling_method == "random":
+        return [
+            sample_parameter_set(
+                rng,
+                code_density=code_density,
+                **sampler_kwargs,
+            )
+            for _ in range(n_trajectories)
+        ]
+
+    if sampling_method != "lhs":
+        raise ValueError(
+            "sampling_method must be 'random' or 'lhs', got {!r}".format(
+                sampling_method
+            )
+        )
+
+    ranges, fixed = _resolve_sampling_configuration(
+        code_density,
+        sampler_kwargs,
+    )
+
+    if seed is None:
+        seed = int(rng.integers(0, np.iinfo(np.uint32).max, dtype=np.uint32))
+
+    sampler = qmc.LatinHypercube(
+        d=len(LHS_PARAMETER_NAMES),
+        seed=seed,
+    )
+    unit_samples = sampler.random(n=n_trajectories)
+
+    parameter_sets = []
+    for row in unit_samples:
+        parameters = {}
+        for index, (name, range_key) in enumerate(
+            zip(LHS_PARAMETER_NAMES, LHS_RANGE_KEYS)
+        ):
+            low, high = ranges[range_key]
+            log_low = np.log10(low)
+            log_high = np.log10(high)
+            log_value = log_low + row[index] * (log_high - log_low)
+            parameters[name] = 10.0 ** log_value
+
+        parameters.update(fixed)
+        parameter_sets.append(parameters)
+
+    return parameter_sets
 
 
 def sample_parameter_set(
@@ -715,7 +821,9 @@ def generate_random_dataset_with_pde(
     *,
     code_density,
     rng=None,
+    seed=None,
     sampler_kwargs=None,
+    sampling_method="random",
     interpolate=True,
     interpolation_kwargs=None,
 ):
@@ -734,11 +842,17 @@ def generate_random_dataset_with_pde(
     target_arrays = []
     pde_input_arrays = []
     pde_aux_arrays = []
-    parameter_sets = []
+    parameter_sets = generate_parameter_sets(
+        n_trajectories,
+        code_density=code_density,
+        rng=rng,
+        seed=seed,
+        sampler_kwargs=sampler_kwargs,
+        sampling_method=sampling_method,
+    )
 
-    for counter in range(n_trajectories):
+    for counter, parameters in enumerate(parameter_sets):
         print("trajectory {}/{}".format(counter + 1, n_trajectories))
-        parameters = sample_parameter_set(rng, code_density=code_density, **sampler_kwargs)
         raw_trajectory = generate_grackle_trajectory(**parameters)
 
         value_trajectory = interpolate_trajectory(raw_trajectory, **interpolation_kwargs)
@@ -751,7 +865,6 @@ def generate_random_dataset_with_pde(
         target_arrays.append(Y)
         pde_input_arrays.append(X_pde)
         pde_aux_arrays.append(aux_pde)
-        parameter_sets.append(parameters)
 
     return (
         np.concatenate(input_arrays, axis=0),
@@ -767,7 +880,9 @@ def generate_random_dataset(
     *,
     code_density,
     rng=None,
+    seed=None,
     sampler_kwargs=None,
+    sampling_method="random",
     interpolate=True,
     interpolation_kwargs=None,
 ):
@@ -788,24 +903,23 @@ def generate_random_dataset(
 
     input_arrays = []
     target_arrays = []
-    parameter_sets = []
+    parameter_sets = generate_parameter_sets(
+        n_trajectories,
+        code_density=code_density,
+        rng=rng,
+        seed=seed,
+        sampler_kwargs=sampler_kwargs,
+        sampling_method=sampling_method,
+    )
 
-    counter = 0
-    for _ in range(n_trajectories):
+    for counter, parameters in enumerate(parameter_sets):
         print("trajectory {}/{}".format(counter + 1, n_trajectories))
-        parameters = sample_parameter_set(
-            rng,
-            code_density=code_density,
-            **sampler_kwargs,
-        )
         trajectory = generate_grackle_trajectory(**parameters)
         if interpolate:
             trajectory = interpolate_trajectory(trajectory, **interpolation_kwargs)
         X, Y = trajectory_to_pinn_arrays(trajectory)
         input_arrays.append(X)
         target_arrays.append(Y)
-        parameter_sets.append(parameters)
-        counter += 1
     return (
         np.concatenate(input_arrays, axis=0),
         np.concatenate(target_arrays, axis=0),
@@ -940,6 +1054,7 @@ def generate_precomputed_dataset(
     code_density,
     seed=1234,
     sampler_kwargs=None,
+    sampling_method="random",
     interpolate=True,
     interpolation_kwargs=None,
     include_pde=False,
@@ -964,7 +1079,11 @@ def generate_precomputed_dataset(
     API does not change.
     """
     rng = np.random.default_rng(seed)
-    print("Generating precomputed dataset with {} trajectories".format(n_trajectories))
+    print(
+        "Generating {} precomputed dataset with {} trajectories".format(
+            sampling_method, n_trajectories
+        )
+    )
 
     output_file = str(output_file)
     if include_pde:
@@ -972,7 +1091,9 @@ def generate_precomputed_dataset(
             n_trajectories,
             code_density=code_density,
             rng=rng,
+            seed=seed,
             sampler_kwargs=sampler_kwargs,
+            sampling_method=sampling_method,
             interpolate=interpolate,
             interpolation_kwargs=interpolation_kwargs,
         )
@@ -981,7 +1102,9 @@ def generate_precomputed_dataset(
             n_trajectories,
             code_density=code_density,
             rng=rng,
+            seed=seed,
             sampler_kwargs=sampler_kwargs,
+            sampling_method=sampling_method,
             interpolate=interpolate,
             interpolation_kwargs=interpolation_kwargs,
         )
@@ -999,41 +1122,21 @@ def generate_precomputed_dataset(
 
         meta = h5.create_group("meta")
         meta.attrs["seed"] = int(seed)
+        meta.attrs["sampling_method"] = str(sampling_method)
         meta.attrs["n_trajectories"] = int(n_trajectories)
         meta.attrs["n_value_points_per_trajectory"] = int(n_value)
         meta.attrs["initial_condition_names"] = np.asarray(INITIAL_CONDITION_NAMES, dtype="S")
         meta.attrs["value_names"] = np.asarray(VALUE_NAMES, dtype="S")
 
         if interpolation_kwargs is not None:
-            spacing = interpolation_kwargs.get("spacing", "uniform")
-
-            meta.attrs["value_spacing"] = str(spacing)
-
+            if "spacing" in interpolation_kwargs:
+                meta.attrs["value_spacing"] = str(interpolation_kwargs["spacing"])
             if "method" in interpolation_kwargs:
-                meta.attrs["interpolation_method"] = str(
-                    interpolation_kwargs["method"]
-                )
-
-            # Piecewise-only metadata. If spacing is not piecewise-uniform,
-            # split_time/n_early are deliberately ignored even if present.
-            if spacing == "piecewise-uniform":
-                if "split_time" not in interpolation_kwargs:
-                    raise ValueError(
-                        "spacing='piecewise-uniform' requires "
-                        "'split_time' in interpolation_kwargs"
-                    )
-                if "n_early" not in interpolation_kwargs:
-                    raise ValueError(
-                        "spacing='piecewise-uniform' requires "
-                        "'n_early' in interpolation_kwargs"
-                    )
-
-                meta.attrs["value_split_time"] = float(
-                    interpolation_kwargs["split_time"]
-                )
-                meta.attrs["value_n_early"] = int(
-                    interpolation_kwargs["n_early"]
-                )
+                meta.attrs["interpolation_method"] = str(interpolation_kwargs["method"])
+            if "split_time" in interpolation_kwargs:
+                meta.attrs["split_time"] = float(interpolation_kwargs["split_time"])
+            if "n_early" in interpolation_kwargs:
+                meta.attrs["n_early"] = int(interpolation_kwargs["n_early"])
 
         if include_pde:
             meta.attrs["pde_sampling"] = "value_midpoints"
@@ -1109,15 +1212,20 @@ def load_precomputed_dataset(path, *, include_pde=False):
                 f"{path} does not contain /pde frozen-coefficient data. "
                 "Regenerate it with include_pde=True."
             )
+
         pde = h5["pde"]
         _require_datasets(pde, PDE_NAMES)
+
         pde_time = np.asarray(pde["time"], dtype=np.float64)
         if pde_time.ndim != 2 or pde_time.shape[0] != n_trajectories:
             raise ValueError(
-                f"/pde/time must have shape (n_trajectories, n_pde), got {pde_time.shape}."
+                f"/pde/time must have shape (n_trajectories, n_pde), "
+                f"got {pde_time.shape}."
             )
+
         n_pde = pde_time.shape[1]
         init_pde = _repeat_initial_columns(initial, n_pde)
+
         X_pde = np.stack([
             pde_time,
             init_pde["total_density"],

@@ -1,0 +1,85 @@
+Using MPS
+
+Checkpoint:         trained_results_v8_b_lhs_resume/chemistry_pinn_epoch_15000.pt
+Validation data:    grackle_relaxed_piecewise_lhs_validate_5000.h5
+Space:              physical
+Trajectories:       5000
+Times / trajectory: 160
+Total points:       800000
+
+Running batch inference...
+Fraction denominator floor: 1.000e-10
+u denominator floor:        1.000e-30
+
+==========================================================================================
+Relative-error statistics (physical)
+relative error = |PINN - Grackle| / max(|Grackle|, floor)
+==========================================================================================
+
+HI
+  mean       = 9.151875e-05  (0.009152 %)
+  median     = 3.835467e-05  (0.003835 %)
+  std        = 1.962891e-04
+  p90        = 2.180491e-04  (0.021805 %)
+  p95        = 3.300960e-04  (0.033010 %)
+  p99        = 8.287616e-04  (0.082876 %)
+  p9999        = 4.950698e-03  (0.495070 %)
+  max        = 1.333995e-02  (1.333995 %)
+  absolute error at max relative error = 1.33399472e-02
+  PINN value                        = 4.43015277e-01
+  Grackle value                     = 4.29675330e-01
+  flat index                        = 180639
+  trajectory index                  = 1128
+  time index                        = 159
+  time                              = 1.00000000e+00
+
+HeI
+  mean       = 8.219039e-05  (0.008219 %)
+  median     = 3.564358e-05  (0.003564 %)
+  std        = 1.560538e-04
+  p90        = 1.999043e-04  (0.019990 %)
+  p95        = 3.019001e-04  (0.030190 %)
+  p99        = 7.036704e-04  (0.070367 %)
+  p9999        = 3.627117e-03  (0.362712 %)
+  max        = 5.846307e-03  (0.584631 %)
+  absolute error at max relative error = 5.84630698e-03
+  PINN value                        = 5.61243713e-01
+  Grackle value                     = 5.67090020e-01
+  flat index                        = 592319
+  trajectory index                  = 3701
+  time index                        = 159
+  time                              = 1.00000000e+00
+
+HeII
+  mean       = 1.225339e-04  (0.012253 %)
+  median     = 5.770324e-05  (0.005770 %)
+  std        = 2.396718e-04
+  p90        = 2.893198e-04  (0.028932 %)
+  p95        = 4.104990e-04  (0.041050 %)
+  p99        = 8.870497e-04  (0.088705 %)
+  p9999        = 6.552103e-03  (0.655210 %)
+  max        = 1.398236e-02  (1.398236 %)
+  absolute error at max relative error = 1.39823622e-02
+  PINN value                        = 7.68613636e-01
+  Grackle value                     = 7.82595999e-01
+  flat index                        = 309599
+  trajectory index                  = 1934
+  time index                        = 159
+  time                              = 1.00000000e+00
+
+u
+  mean       = 3.909256e+10  (3909255540676.371582 %)
+  median     = 2.116479e+09  (211647903022.070312 %)
+  std        = 2.360291e+11
+  p90        = 6.485450e+10  (6485450073031.245117 %)
+  p95        = 1.559798e+11  (15597981914758.349609 %)
+  p99        = 6.698101e+11  (66981014487664.437500 %)
+  p9999        = 8.719533e+12  (871953295886795.375000 %)
+  max        = 2.172672e+13  (2172671552591700.000000 %)
+  absolute error at max relative error = 2.17267155e+13
+  PINN value                        = 1.88605919e+15
+  Grackle value                     = 1.86433247e+15
+  flat index                        = 180639
+  trajectory index                  = 1128
+  time index                        = 159
+  time                              = 1.00000000e+00

@@ -1,257 +1,279 @@
 # ChemistryPINN: Grackle-Based Primordial Chemistry Surrogate
 
-This repository contains a proof-of-concept neural surrogate for the Grackle primordial six-species chemistry network. The current version combines supervised trajectory fitting with a staggered, frozen-coefficient physics loss.
+ChemistryPINN is a proof-of-concept neural surrogate for the Grackle primordial six-species chemistry network. The project aims to replace repeated chemistry subcycling with a neural model while retaining information from the physical evolution equations.
 
-The model predicts four independent quantities:
+The current workflow combines supervised fitting to Grackle trajectories with a soft initial-condition loss, a frozen-coefficient species PDE loss, and an optional physical-space species loss.
 
-- `HI_fraction`
-- `HeI_fraction`
-- `HeII_fraction`
-- `internal_energy`
+The present model is best described as a **semi-physics-informed / frozen-coefficient PINN**: the neural network predicts the chemical state, while the reaction coefficients used by the PDE residual are taken from the reference Grackle trajectory.
+
+Implementation history is documented separately in:
+
+- `PINN_v2_v3_v4_comparison.md`
+- `PINN_v5_v6_v7_v8_comparison.md`
+
+---
+
+## 1. Physical problem
+
+The model follows primordial hydrogen and helium chemistry with six species:
+
+```text
+HI
+HII
+HeI
+HeII
+HeIII
+e-
+```
+
+Schematically,
+
+\[
+{\rm HI} \leftrightarrow {\rm HII}+e^-,
+\]
+
+\[
+{\rm HeI} \leftrightarrow {\rm HeII}+e^-,
+\]
+
+\[
+{\rm HeII} \leftrightarrow {\rm HeIII}+e^-.
+\]
+
+The chemical state evolves according to coupled rate equations,
+
+\[
+\frac{d\mathbf{X}}{dt}=F(\mathbf{X},T,\rho,\Gamma,\ldots),
+\]
+
+with thermal evolution represented by the specific internal energy,
+
+\[
+\frac{du}{dt}=\mathcal{H}-\mathcal{C}.
+\]
+
+---
+
+## 2. Neural-network inputs and outputs
+
+The network takes 12 inputs:
+
+```text
+time
+density
+HI0
+HeI0
+HeII0
+u0
+Gamma_HI
+Gamma_HeI
+Gamma_HeII
+pi_HI
+pi_HeI
+pi_HeII
+```
+
+The initial-state quantities are the relaxed \(t=0\) state associated with each trajectory.
+
+The model predicts four independent outputs:
+
+```text
+HI_fraction
+HeI_fraction
+HeII_fraction
+internal_energy
+```
 
 The remaining ion fractions are reconstructed from conservation:
 
-```text
-HII_fraction   = 1 - HI_fraction
-HeIII_fraction = 1 - HeI_fraction - HeII_fraction
-```
+\[
+{\rm HII}=1-{\rm HI},
+\]
 
-The current PINN prototype uses Grackle reaction coefficients `k1`--`k6` evaluated on the reference Grackle trajectory, while the species state is supplied by the neural network. This is therefore a **frozen-coefficient / semi-consistent PINN** rather than a fully self-consistent PINN.
+\[
+{\rm HeIII}=1-{\rm HeI}-{\rm HeII}.
+\]
 
----
+Electron density is reconstructed from the NN-predicted ionisation state:
 
-## 1. Main files
-
-```text
-config.py
-    Central configuration: paths, sampling ranges, normalization constants,
-    training hyperparameters, and PDE-loss settings.
-
-
-grackle_data.py
-    Main data/physics backend. It builds Grackle trajectories, interpolates the
-    supervised value grid, constructs midpoint PDE collocation points, and
-    reads/writes the HDF5 training dataset.
-
-grackle_timestep.py
-    Adaptive HII timestep calculation and interpolation of Grackle reaction
-    rates k1--k6.
-
-initialise_grackle_fluid.py
-    Creates the initial FluidContainer and optionally relaxes the chemistry at
-    fixed initial temperature before the radiation field is switched on.
-
-normalisation.py
-    Input/output normalization and inverse normalization.
-
-pinn_model.py
-    ChemistryPINN neural-network definition and hard initial-condition handling.
-
-precompute_grackle_data.py
-    Generates the fixed HDF5 training dataset.
-
-train_pinn_v2.py
-    Trains the neural network using supervised value loss plus the optional
-    frozen-coefficient species PDE loss.
-```
-
-> Note: `initialise_grackle_fluid.py` is imported by `grackle_data.py`, so it must be present even though it is not part of the most recent generated archive.
+\[
+e=\rho_H\,{\rm HII}+\frac14\rho_{\rm He}\,{\rm HeII}+\frac12\rho_{\rm He}\,{\rm HeIII}.
+\]
 
 ---
 
-## 2. Python requirements
+## 3. Frozen-coefficient chemistry loss
 
-The code requires a working Python environment with at least:
+The current PINN species residual uses Grackle reaction coefficients \(k_1,\ldots,k_6\) evaluated on the reference trajectory.
 
-```text
-numpy
-scipy
-h5py
-torch
-matplotlib
-tqdm
-gracklepy
-```
+Hydrogen:
 
-A typical environment should therefore be able to run:
+\[
+\frac{d{\rm HI}}{dt}=-(k_1e+\Gamma_{\rm HI}){\rm HI}+k_2e\,{\rm HII}.
+\]
 
-```bash
-python -c "import numpy, scipy, h5py, torch, matplotlib, tqdm, gracklepy"
-```
+Neutral helium:
 
-The project also expects the Grackle Cloudy data file configured in `config.py`, currently:
+\[
+\frac{d{\rm HeI}}{dt}=-(k_3e+\Gamma_{\rm HeI}){\rm HeI}+k_4e\,{\rm HeII}.
+\]
 
-```python
-GRACKLE_DATA_FILE = PROJECT_DIR / "CloudyData_UVB=HM2012.h5"
-```
+Singly ionised helium:
 
-Make sure this file exists at the configured path before generating trajectories.
+\[
+\frac{d{\rm HeII}}{dt}=(k_3e+\Gamma_{\rm HeI}){\rm HeI}-[(k_4+k_5)e+\Gamma_{\rm HeII}]{\rm HeII}+k_6e\,{\rm HeIII}.
+\]
+
+The NN supplies the species fractions and reconstructed electron density. Grackle supplies the frozen \(k_1,\ldots,k_6\) values.
+
+The present model is therefore not yet fully self-consistent: the PDE loss does not derive \(k_i(T)\) from the network-predicted thermal state.
 
 ---
 
-## 3. Recommended project layout
+## 4. Normalisation
 
-A simple layout is:
+Species fractions are floored at
 
-```text
-ChemistryPINN/
-├── config.py
-├── grackle_data.py
-├── grackle_timestep.py
-├── initialise_grackle_fluid.py
-├── normalisation.py
-├── pinn_model.py
-├── precompute_grackle_data.py
-├── train_pinn_v2.py
-└── CloudyData_UVB=HM2012.h5
-```
+\[
+X_{\rm floor}=10^{-10}
+\]
 
-Run all commands from this directory unless `PROJECT_DIR` is changed.
+and transformed logarithmically:
+
+\[
+f=A\log_{10}X+C,
+\]
+
+with
+
+\[
+A=0.4,\qquad C=2.
+\]
+
+The inverse is
+
+\[
+X=10^{(f-C)/A}.
+\]
+
+Specific internal energy is normalized as
+
+\[
+u_{\rm norm}=\log_{10}(u/U_{\rm REF}).
+\]
+
+Positive dimensional inputs are normalized logarithmically relative to reference values defined in `config.py`. Time is kept as the trajectory time coordinate.
 
 ---
 
-## 4. Configure the experiment
+## 5. Training objective
 
-Most settings are controlled from `config.py`.
+The current objective is conceptually
 
-### Sampling ranges
+\[
+L_{\rm total}=L_{\rm value}+\lambda_{\rm IC}L_{\rm IC}+\lambda_{\rm PDE}L_{\rm PDE}+\lambda_{\rm phys}L_{\rm phys}.
+\]
 
-The current proof-of-concept ranges include:
+### Normalized value loss
 
-```python
-SAMPLER_RANGES = {
-    "density_range": (1.0e-2, 1.0e2),
-    "temperature_range": (1.0e2, 5.0e3),
-    "Gamma_HI_range": (...),
-    "Gamma_HeI_range": (...),
-    "Gamma_HeII_range": (...),
-    "pi_HI_range": (...),
-    "pi_HeI_range": (...),
-    "pi_HeII_range": (...),
-}
-```
-
-Positive dimensional parameters are sampled log-uniformly.
-
-The upper initial-temperature limit is currently `5e3 K` so that the relaxed initial state remains mostly neutral and does not begin in the strongly collisionally ionized regime.
-
-### Trajectory integration
-
-Important settings are in:
-
-```python
-TRAJECTORY_KWARGS = {
-    "final_time": 1.0,
-    "max_change_HII": 1.0e-3,
-    "cooling_fraction": 1.0e-3,
-    "max_timestep": 1.0e-2,
-    "initial_max_change_HII": 1.0e-3,
-    "relaxation": True,
-    "relax_fraction": 0.01,
-    "tolerance": 0.01,
-    "max_iterations": 10000,
-    "flag_debug": False,
-}
-```
-
-With `relaxation=True`, the initialization sequence is:
+`L_value` is the supervised MSE in normalized space for:
 
 ```text
-near-neutral initial guess
-        -> chemistry relaxation at fixed temperature
-        -> relaxed t=0 species state
-        -> set external Gamma/pi radiation fields
-        -> time-dependent trajectory
+HI
+HeI
+HeII
+u
 ```
 
-Therefore the `HI_fraction`, `HeI_fraction`, `HeII_fraction`, and `internal_energy` stored under `/initial_condition` are the **post-relaxation t=0 values** used to condition the neural network.
+### Soft initial-condition loss
 
-### Value grid
+The \(t=0\) samples are already included in the ordinary supervised value loss. The soft IC term adds extra weight to those samples instead of enforcing the initial condition through the architecture.
 
-The current supervised grid is:
+### Species PDE loss
+
+The PDE term uses HI, HeI, and HeII. Time derivatives are obtained with a time-direction Jacobian-vector product using `torch.func.jvp`.
+
+For
+
+\[
+f=A\log_{10}X+C,
+\]
+
+the physical derivative is
+
+\[
+\frac{dX}{dt}=\frac{\ln10}{A}X\frac{df}{dt}.
+\]
+
+The residual is then
+
+\[
+R_X=\frac{dX}{dt}-RHS_X.
+\]
+
+The current formulation uses raw physical-fraction residuals rather than species-dependent reference-rate division.
+
+### Physical-space species loss
+
+The current training pipeline can also compare predicted and target physical fractions directly:
+
+\[
+L_{\rm phys}=L_{{\rm HI},phys}+L_{{\rm HeI},phys}+L_{{\rm HeII},phys}.
+\]
+
+Internal energy is not included in this physical-fraction term.
+
+---
+
+## 6. Grackle trajectory generation
+
+The data backend:
+
+1. samples physical parameters;
+2. constructs a Grackle fluid container;
+3. optionally relaxes the initial chemistry at fixed initial temperature;
+4. applies the external photoionisation/photoheating parameters;
+5. evolves the chemistry with adaptive Grackle timesteps;
+6. interpolates the trajectory onto a fixed value grid;
+7. constructs PDE collocation points;
+8. interpolates \(k_1,\ldots,k_6\) to those points.
+
+The relaxed state defines `HI0`, `HeI0`, `HeII0`, and `u0`.
+
+Temperature is required internally to obtain the Grackle reaction coefficients, but it is not one of the four NN targets.
+
+---
+
+## 7. Time sampling
+
+The current data pipeline supports piecewise-uniform sampling to resolve fast early-time evolution more densely.
+
+A representative setup is:
 
 ```python
 INTERPOLATION_KWARGS = {
-    "n_times": 128,
-    "spacing": "uniform",
+    "n_times": 160,
+    "spacing": "piecewise-uniform",
     "method": "pchip",
+    "split_time": 0.05,
+    "n_early": 32,
 }
 ```
 
-Each adaptive Grackle trajectory is interpolated to 128 fixed value points.
-
-### PDE settings
-
-The current frozen-coefficient physics loss is controlled by:
-
-```python
-PDE_ENABLED = True
-PDE_LOSS_WEIGHT = 1.0e-3
-PDE_START_EPOCH = 0
-```
-
-When enabled, the PDE collocation grid contains one midpoint between every pair of value points:
+The rule is
 
 ```text
-128 value points -> 127 PDE midpoint points
+[start_time, split_time) : n_early points
+[split_time, final_time] : n_times - n_early points
 ```
 
-For value-grid times `t[i]`, the PDE time is
-
-```text
-t_pde[i] = 0.5 * (t[i] + t[i+1])
-```
-
-The reaction coefficients `k1`--`k6` are interpolated directly from the original adaptive Grackle trajectory to these midpoint times. No Grackle time derivative is stored or interpolated.
+Exact values are experiment configuration rather than part of the model definition.
 
 ---
 
-## 5. Generate the precomputed HDF5 dataset
+## 8. HDF5 dataset structure
 
-For the current PINN mode, use a fixed precomputed dataset.
-
-Check in `config.py`:
-
-```python
-PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_training_data_10000.h5"
-PRECOMPUTE_N_TRAJECTORIES = 10000
-PRECOMPUTE_SEED = 5642
-PDE_ENABLED = True
-```
-
-Then run:
-
-```bash
-python precompute_grackle_data.py
-```
-
-For each sampled parameter set, the script will:
-
-1. Build the Grackle chemistry object.
-2. Create and optionally relax the initial fluid state.
-3. Switch on the external photoionization/photoheating fields.
-4. Integrate one adaptive Grackle trajectory.
-5. Interpolate the trajectory to the 128-point supervised value grid.
-6. Construct 127 midpoint PDE collocation points.
-7. Interpolate `k1`--`k6` from the adaptive trajectory to the PDE midpoints.
-8. Save the result in semantic HDF5 groups.
-
-For `N` trajectories and the default 128-point value grid, the in-memory flattened arrays reconstructed by the loader have shapes approximately:
-
-```text
-X        : (N * 128, 12)
-Y        : (N * 128, 4)
-X_pde    : (N * 127, 12)
-PDE_aux  : (N * 127, 6)
-```
-
-The HDF5 file itself stores trajectory-structured arrays rather than these flattened matrices.
-
----
-
-## 6. HDF5 structure
-
-The file is divided into three semantic groups plus metadata:
+Precomputed training and validation data use:
 
 ```text
 /initial_condition
@@ -262,67 +284,45 @@ The file is divided into three semantic groups plus metadata:
 
 ### `/initial_condition`
 
-One scalar per trajectory. These quantities are constant for the whole trajectory:
+One value per trajectory:
 
 ```text
-/initial_condition/total_density
-/initial_condition/HI_fraction
-/initial_condition/HeI_fraction
-/initial_condition/HeII_fraction
-/initial_condition/internal_energy
-/initial_condition/Gamma_HI
-/initial_condition/Gamma_HeI
-/initial_condition/Gamma_HeII
-/initial_condition/pi_HI
-/initial_condition/pi_HeI
-/initial_condition/pi_HeII
+total_density
+HI_fraction
+HeI_fraction
+HeII_fraction
+internal_energy
+Gamma_HI
+Gamma_HeI
+Gamma_HeII
+pi_HI
+pi_HeI
+pi_HeII
 ```
-
-The species fractions and internal energy are the relaxed `t=0` conditioning state.
 
 ### `/value`
 
-Shape:
-
 ```text
-(n_trajectories, n_value_points)
+time
+HI_fraction
+HeI_fraction
+HeII_fraction
+internal_energy
 ```
-
-Datasets:
-
-```text
-/value/time
-/value/HI_fraction
-/value/HeI_fraction
-/value/HeII_fraction
-/value/internal_energy
-```
-
-These are the supervised targets used by the value loss.
 
 ### `/pde`
 
-Shape:
-
 ```text
-(n_trajectories, n_pde_points)
+time
+k1
+k2
+k3
+k4
+k5
+k6
 ```
 
-Datasets:
-
-```text
-/pde/time
-/pde/k1
-/pde/k2
-/pde/k3
-/pde/k4
-/pde/k5
-/pde/k6
-```
-
-Temperature is intentionally not stored in the current HDF5 format.
-
-The present reaction mapping is:
+with
 
 ```text
 k1 / k2 : HI   <-> HII
@@ -332,364 +332,232 @@ k5 / k6 : HeII <-> HeIII
 
 ### `/meta`
 
-Contains attributes such as:
+Metadata includes the seed, trajectory count, point counts, interpolation method, sampling type, and piecewise-sampling parameters when relevant.
+
+---
+
+## 9. Core files
 
 ```text
-seed
-n_trajectories
-n_value_points_per_trajectory
-n_pde_points_per_trajectory
-value_spacing
-interpolation_method
-pde_sampling
+config.py
+    Central experiment configuration.
+
+normalisation.py
+    Input/output normalization and inverse transforms.
+
+pinn_model.py
+    Neural-network architectures.
+
+grackle_data.py
+    Grackle trajectory generation, interpolation, array construction,
+    and HDF5 I/O.
+
+initialise_grackle_fluid.py
+    FluidContainer setup and optional chemistry relaxation.
+
+grackle_timestep.py
+    Adaptive chemistry timestep and reaction-rate handling.
+
+precompute_grackle_data.py
+    Generates precomputed HDF5 datasets.
+
+combine_precomputed_hdf5_data.py
+    Current utility for combining multiple precomputed HDF5 datasets.
 ```
 
-### Quick inspection example
+Older dataset-combination scripts such as `combine_precomputed_data.py` and `merge_precomputed_hdf5.py` are legacy utilities.
 
-```python
-import h5py
+---
 
-with h5py.File("grackle_training_data_10000.h5", "r") as f:
-    print(list(f.keys()))
-    print(list(f["initial_condition"].keys()))
-    print(list(f["value"].keys()))
-    print(list(f["pde"].keys()))
-    print(dict(f["meta"].attrs))
+## 10. Training scripts
 
-    print(f["value/HI_fraction"].shape)
-    print(f["pde/k1"].shape)
+Historical main trainers:
+
+```text
+train_pinn_v2.py
+train_pinn_v3.py
+train_pinn_v4.py
+train_pinn_v5.py
+train_pinn_v6.py
+train_pinn_v7.py
+train_pinn_v8.py
+```
+
+Early PDE-formulation changes are described in `PINN_v2_v3_v4_comparison.md`.
+
+Later implementation changes are described in `PINN_v5_v6_v7_v8_comparison.md`.
+
+The current main training path is:
+
+```text
+train_pinn_v8.py
+```
+
+For continuation or fine-tuning from a v8 checkpoint:
+
+```text
+train_pinn_v8_resume.py
 ```
 
 ---
 
-## 7. Validation setup
+## 11. Current large-dataset training flow
 
-The current workflow expects a **precomputed validation HDF5 file**. Validation is not treated as a random-per-epoch dataset.
+The current v8 path loads and normalizes the training tensors once and keeps them on the selected compute device.
 
-Configure, for example:
+Instead of a `DataLoader` for the main value dataset, each epoch creates one random permutation and slices it into minibatches with device-side indexing.
 
-```python
-VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_validate_data.h5"
+```text
+precomputed HDF5
+      |
+      v
+load + normalize once
+      |
+      v
+keep tensors on device
+      |
+      v
+one randperm per epoch
+      |
+      v
+index_select minibatches
 ```
 
-The file must already exist before training starts. If `VALIDATION_DATA_FILE` is `None`, or if the configured file does not exist, the trainer should stop with an error instead of silently switching to a different validation mode.
+Each value sample is used once per epoch without replacement.
 
-This keeps validation deterministic and separate from `DATA_MODE = "random_epoch"`, which only controls how the **training** data are produced.
-
-If a new validation set is required, generate it explicitly with the same HDF5 schema used for the training data, but with its own seed and parameter samples.
+The PDE data are kept separately and sampled independently with their own batch size.
 
 ---
 
-## 8. Train the model
+## 12. Validation and analysis
 
-With the training HDF5 file already generated, run:
+A fixed, independent precomputed validation HDF5 file is recommended.
 
-```bash
-python train_pinn_v2.py
-```
+### `analyse_validation.py`
 
-The default training mode is:
+Current general-purpose validation tool. It performs batched inference first and then produces analysis from the in-memory predictions.
 
-```python
-DATA_MODE = "precomputed"
-```
+Typical functions include:
 
-This is the required mode when:
+- trajectory plots;
+- PINN-minus-Grackle residual plots;
+- residual statistics;
+- absolute-residual histograms;
+- physical or normalized analysis;
+- statistics-only mode.
 
-```python
-PDE_ENABLED = True
-```
+This supersedes most older per-trajectory analysis scripts.
 
-The current prototype deliberately does not support:
+### `calculate_relative_error.py`
 
-```text
-DATA_MODE = "random_epoch"
-PDE_ENABLED = True
-```
-
-because that would regenerate Grackle PDE auxiliary data every epoch.
-
-### Device selection
-
-If `ALLOW_DEVICE=True`, the trainer selects in this order:
-
-1. CUDA GPU
-2. Apple MPS
-3. CPU
-
-### Optimizer
-
-The current training setup uses:
+Computes relative errors at the original precomputed validation times and reports:
 
 ```text
-Adam
-+ CosineAnnealingLR
+mean
+median
+std
+p90
+p95
+p99
+max
 ```
 
-with hyperparameters from `config.py`.
+It also reports the PINN value, Grackle value, absolute error, trajectory index, time index, and time associated with the maximum relative error.
+
+For physical HI, HeI, and HeII, Grackle target values below the model floor are first treated as
+
+\[
+10^{-10}
+\]
+
+before the relative error is calculated.
+
+### `save_model_trajectory_simple.py`
+
+Exports a selected model trajectory for lightweight checkpoint/model comparisons.
 
 ---
 
-## 9. Training loss
+## 13. Legacy and diagnostic analysis scripts
 
-The total loss is conceptually
-
-```text
-L_total = L_value + lambda_PDE * L_species_PDE
-```
-
-### Supervised value loss
-
-The network predicts:
+Older or specialized analysis utilities include:
 
 ```text
-HI_fraction
-HeI_fraction
-HeII_fraction
-internal_energy
+HI_fraction_plot.py
+calculate_value_and_pde_residual.py
+calculate_value_and_pde_residual_dense.py
+calculate_value_residual_geomspace.py
+calculate_value_residual_precomputed_times.py
+calculate_value_residual_precomputed_times_v7.py
+visualise_validation_dense.py
+visualise_validation_dense_v7.py
 ```
 
-at the 128 supervised time points.
-
-The value loss is the weighted sum of the four normalized-space MSE terms.
-
-### Frozen-coefficient PDE loss
-
-At the 127 midpoint collocation points:
-
-- `HI`, `HeI`, and `HeII` come from the neural network.
-- `HII = 1 - HI`.
-- `HeIII = 1 - HeI - HeII`.
-- Time derivatives are obtained with PyTorch autograd.
-- `k1`--`k6` come from the reference Grackle trajectory at the midpoint.
-- The species equations are evaluated in Grackle code units.
-
-This is intentionally a staged approximation. The present model does **not** derive `k1`--`k6` from a neural-network temperature.
-
----
-
-## 10. Normalization
-
-The trainer normalizes the 12 model inputs and four outputs before training.
-
-Fractions are floored and transformed logarithmically. The current mapping uses:
-
-```python
-FRACTION_FLOOR = 1.0e-10
-FRACTION_NORM_MIN = -2.0
-FRACTION_NORM_MAX = 2.0
-```
-
-Therefore all fractions below `1e-10` are treated equivalently by the normalized representation.
-
-Positive dimensional inputs use log-normalization relative to the corresponding reference values defined in `config.py`.
-
-The model's hard initial condition operates in this normalized representation.
-
----
-
-## 11. Training outputs
-
-The output directory is configured by:
-
-```python
-OUTPUT_DIR = PROJECT_DIR / "trained_results_v1_n_10000"
-```
-
-During training, the code writes:
+Physics/debugging utilities include:
 
 ```text
-chemistry_pinn_best_epoch_XXXXX.pt
-chemistry_pinn_epoch_XXXXX.pt
-chemistry_pinn_final_epoch_XXXXX.pt
-validation_epoch_XXXXX.png
-```
-
-The "best" model is selected by the supervised validation loss.
-
-Validation loss is evaluated using all validation rows. `VALIDATION_PLOT_N_SAMPLES` limits only how many complete trajectories are displayed in the plot.
-
----
-
-## 12. Minimal run sequence
-
-For a clean first test:
-
-### Step 1: check paths
-
-In `config.py`, verify:
-
-```python
-GRACKLE_DATA_FILE
-PRECOMPUTED_DATA_FILE
-OUTPUT_DIR
-```
-
-For the easiest validation setup:
-
-```python
-VALIDATION_DATA_FILE = None
-```
-
-### Step 2: reduce the dataset for a smoke test
-
-Before generating 10,000 trajectories, it is useful to test with something small:
-
-```python
-PRECOMPUTE_N_TRAJECTORIES = 10
-N_EPOCHS = 20
-```
-
-### Step 3: generate data
-
-```bash
-python precompute_grackle_data.py
-```
-
-### Step 4: inspect the HDF5 file
-
-Verify that the groups exist:
-
-```text
-/initial_condition
-/value
-/pde
-/meta
-```
-
-and that the value/PDE dimensions are 128/127 per trajectory.
-
-### Step 5: train
-
-```bash
-python train_pinn_v2.py
-```
-
-### Step 6: full run
-
-Once the smoke test works, restore the intended settings, for example:
-
-```python
-PRECOMPUTE_N_TRAJECTORIES = 10000
-N_EPOCHS = 10000
-```
-
-regenerate the HDF5 file, and start the full training run.
-
----
-
-## 13. Important implementation notes
-
-### The PDE grid is independent of the value grid
-
-The value and PDE losses are intentionally evaluated at different times:
-
-```text
-value:  x-----x-----x-----x
-PDE:       o-----o-----o
-```
-
-The PDE midpoint data are interpolated directly from the original adaptive Grackle trajectory, not from the already interpolated value trajectory.
-
-### `midpoint_pde_collocation_points()` restores the true t=0 conditioning state
-
-`trajectory_to_pinn_arrays()` normally takes the first row of its input as the initial state. For midpoint data, however, the first row is already at `t > 0`.
-
-Therefore `midpoint_pde_collocation_points()` overwrites the conditioning columns with the true `t=0` state from the original adaptive trajectory before returning `X_pde`.
-
-### Constant quantities may still pass through interpolation
-
-Some trajectory arrays such as total density and fixed radiation parameters are constant but are represented as trajectory-length arrays. The generic interpolation utilities may therefore interpolate them as well. Interpolation of an exact constant leaves the value unchanged.
-
-### Temperature is used internally but is not stored in the final HDF5 file
-
-Grackle temperature is still required while generating the trajectory because the reaction rates `k1`--`k6` depend on temperature. Only the final HDF5 storage omits temperature.
-
----
-
-## 14. Physics convention to verify before final production runs
-
-Grackle species fields use mass-density conventions. The reaction coefficients `k1`--`k6` are expressed in matching Grackle code units.
-
-The HII evolution used by the adaptive timestep has already been checked against Grackle and follows the Grackle mass-density form.
-
-The current PINN species residual reconstructs electron density from the network-predicted ion fractions. Before treating the PDE loss as final physics, verify that `train_pinn_v2.py` uses the exact Grackle `e_density` convention consistently, especially for helium mass-density factors.
-
-For a Grackle convention in which
-
-```text
-e_density = n_e * m_H
-```
-
-and the helium species fields are helium mass densities, the helium contribution requires the corresponding mass-to-number conversion. This should be checked directly against the Grackle convention used by the installed version.
-
----
-
-## 15. Suggested development workflow
-
-Because the project is changing quickly, use version control before modifying the physics residual or dataset format:
-
-```bash
-git status
-git add .
-git commit -m "Working frozen-coefficient midpoint PINN baseline"
-```
-
-A useful staged development path is:
-
-```text
-1. Supervised value loss only
-2. Frozen k1--k6 + NN species state
-3. NN-derived electron density with verified Grackle mass-density convention
-4. Add/verify helium residuals
-5. Add energy/cooling physics loss
-6. Replace frozen rates with k_i(T_NN) for a fully self-consistent model
+check_training_derivatives.py
+check_training_pde_terms_heii.py
+check_training_pde_terms_rhs.py
+check_training_physical_residual.py
 ```
 
 ---
 
-## 16. Quick troubleshooting
+## 14. Typical workflow
 
-### `FileNotFoundError: Missing grackle_training_data_....h5`
+```text
+1. Configure the experiment in config.py
 
-Run:
+2. Generate one or more datasets
+       python precompute_grackle_data.py
 
-```bash
-python precompute_grackle_data.py
+3. Combine batches when required
+       python combine_precomputed_hdf5_data.py ...
+
+4. Keep a separate fixed validation HDF5 dataset
+
+5. Train
+       python train_pinn_v8.py
+
+6. Resume / fine-tune if required
+       python train_pinn_v8_resume.py ...
+
+7. Analyse validation behaviour
+       python analyse_validation.py ...
+
+8. Quantify relative errors
+       python calculate_relative_error.py ...
 ```
 
-first.
+---
 
-### Missing validation HDF5 file
+## 15. Current limitations
 
-Either generate the validation HDF5 file separately or set:
+The present solver is not yet a fully autonomous physical chemistry solver.
 
-```python
-VALIDATION_DATA_FILE = None
+Important limitations are:
+
+- \(k_1,\ldots,k_6\) are frozen from Grackle reference trajectories in the PDE loss;
+- the energy equation is not yet included as a PINN differential residual;
+- the physical-space loss currently targets species fractions rather than internal energy;
+- accuracy outside the sampled parameter domain is not guaranteed.
+
+A natural future extension is to evaluate the reaction coefficients self-consistently from the NN-predicted thermal state and eventually include the thermal evolution equation in the physics loss.
+
+---
+
+## 16. Documentation map
+
+```text
+README_ChemistryPINN.md
+    Big picture: physics, model I/O, normalization, dataset format,
+    training concept, current workflow, and current analysis tools.
+
+PINN_v2_v3_v4_comparison.md
+    Detailed comparison of the early PDE-residual formulations.
+
+PINN_v5_v6_v7_v8_comparison.md
+    Detailed implementation history from JVP/piecewise sampling through
+    soft IC, residual architecture, and device-resident physical-loss training.
 ```
-
-### `PDE_ENABLED=True currently requires DATA_MODE='precomputed'`
-
-Use:
-
-```python
-DATA_MODE = "precomputed"
-```
-
-or disable the PDE loss.
-
-### HDF5 dataset-name error after renaming a field
-
-The HDF5 writer and loader must use identical names. If a dataset is renamed under `/initial_condition`, `/value`, or `/pde`, update both the write and load mappings in `grackle_data.py`.
-
-### Training becomes too slow for a smoke test
-
-Temporarily reduce:
-
-```python
-PRECOMPUTE_N_TRAJECTORIES
-N_EPOCHS
-BATCH_SIZE
-```
-
-and verify the full pipeline before launching the production-sized run.

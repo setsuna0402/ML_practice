@@ -24,7 +24,7 @@ import torch
 from config import VALIDATION_DATA_FILE, INTERPOLATION_KWARGS
 from grackle_data import load_precomputed_dataset
 from normalisation import normalise_inputs, denormalise_outputs, normalise_outputs
-from pinn_model import ChemistryPINN
+from pinn_model import ChemistryPINN, ChemistryPINN_no_constraint
 
 
 # Must match train_pinn.py
@@ -56,7 +56,7 @@ def parse_args() -> argparse.Namespace:
         "-O",
         "--output-dir",
         type=Path,
-        default=Path("trained_results_v4_a/validation_model_plots_epoch_9960"),
+        default=Path("trained_results_v6_b_no_pde_no_IC/validation_denormalised_quantites_epoch_9760"),
         help="Directory where validation figures are saved.",
     )
 
@@ -92,11 +92,19 @@ def select_device() -> torch.device:
 
 
 def load_model(checkpoint_path: Path, device: torch.device) -> ChemistryPINN:
+    '''
     model = ChemistryPINN(
         hidden_dim=MODEL_HIDDEN_DIM,
         n_hidden_layers=MODEL_N_HIDDEN_LAYERS,
         time_scale=MODEL_TIME_SCALE,
     ).to(device)
+    '''
+
+    model = ChemistryPINN_no_constraint(
+        hidden_dim=MODEL_HIDDEN_DIM,
+        n_hidden_layers=MODEL_N_HIDDEN_LAYERS,
+    ).to(device)
+
 
     state = torch.load(checkpoint_path, map_location=device)
 
@@ -158,23 +166,37 @@ def plot_trajectory(
     for i, (ax, feature_name, ylabel) in enumerate(
         zip(axes, FEATURE_NAMES, ylabels)
     ):
-        ax.plot(
+        # ax.plot(
+        # ax.semilogx(
+        ax.semilogy(
+        # ax.loglog(
             t,
             Y_grackle[:, i],
             "-",
             label="Grackle",
         )
 
-        ax.plot(
-            t_pinn,
+        mask = t_pinn > t[1]
+        # ax.plot(
+        # ax.semilogx(
+        ax.semilogy(
+        # ax.loglog(
+            t_pinn[:],
             Y_pinn[:, i],
-            "--",
+            "o",
+            markersize=0.75,
             linewidth=1.2,
             label="PINN",
         )
 
+        # ax.vlines(t[1], -2.1, 2.1, 'r')
+        # ax.vlines(t[1], np.min(Y_pinn[:, i]) - 0.001, np.max(Y_pinn[:, i]) + 0.001, 'r')
+        ax.vlines(t[1], np.min(Y_grackle[:, i]), np.max(Y_grackle[:, i]), 'r')
         ax.set_title(feature_name)
         ax.set_ylabel(ylabel)
+        # ax.set_ylim(-2.1, 2.1)
+        # ax.set_ylim(np.min(Y_grackle[1:, i]) - 0.05, np.max(Y_grackle[:, i]) + 0.05)
+        ax.set_ylim(np.min(Y_grackle[1:, i])*0.95, np.max(Y_grackle[:, i])*1.05)
         ax.grid(True, which="both", alpha=0.25)
         ax.legend(loc="best")
 
@@ -256,7 +278,8 @@ def main() -> None:
     print(f"Trajectories:      {n_trajectories}")
     print(f"Output directory:  {output_dir}")
 
-    Y_norm = normalise_outputs(Y_raw)
+    # Y_norm = normalise_outputs(Y_raw)
+    Y_norm = Y_raw
 
     for trajectory_index in range(n_trajectories):
         start = trajectory_index * n_times
@@ -272,6 +295,13 @@ def main() -> None:
             X_traj[-1, 0],
             N_PINN_PLOT_TIMES,
         )
+        '''
+        t_pinn = np.geomspace(
+            X_traj[0, 0] + 1e-6,
+            X_traj[-1, 0],
+            N_PINN_PLOT_TIMES,
+        )
+        '''
 
         X_pinn = np.repeat(
             X_traj[0:1],
@@ -290,7 +320,9 @@ def main() -> None:
 
         with torch.inference_mode():
             Y_pinn = model(X_pinn_tensor).cpu().numpy()
-
+        
+        Y_pinn = denormalise_outputs(Y_pinn)
+        # Y_traj = normalise_outputs(Y_traj)
         plot_trajectory(
             trajectory_index,
             X_traj,

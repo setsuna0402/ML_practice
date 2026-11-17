@@ -8,9 +8,20 @@ from gracklepy.utilities.physical_constants import mass_hydrogen_cgs
 # PROJECT_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = Path("./")
 GRACKLE_DATA_FILE = PROJECT_DIR / "CloudyData_UVB=HM2012.h5"
-PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_training_data_5000_b.h5"
-VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_validate_data.h5"  # Set to None to generate validation trajectories on the fly.
-OUTPUT_DIR = PROJECT_DIR / "trained_results_v5_a"
+# PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_training_data_merged_10000.h5"
+PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_lhs_training_data_80000_e+f+g+h.h5"
+VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_lhs_validate_5000.h5"  # Set to None to generate validation trajectories on the fly.
+# VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_validate_data.h5"  # Set to None to generate validation trajectories on the fly.
+# VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_training_data_merged_10000.h5"  # Set to None to generate validation trajectories on the fly.
+OUTPUT_DIR = PROJECT_DIR / "trained_results_v8_b_lhs_resume"
+
+# -----------------------------------------------------------------------------
+# Primary model architecture
+# -----------------------------------------------------------------------------
+# These must match the architecture used by the primary checkpoint.
+PRIMARY_HIDDEN_DIM = 128
+PRIMARY_N_HIDDEN_LAYERS = 4    # Number of block in v8, number of layer before v7 
+
 
 # -----------------------------------------------------------------------------
 # Grackle code units / fixed physics
@@ -79,20 +90,25 @@ FRACTION_NORM_MAX = 2.0
 # -----------------------------------------------------------------------------
 # Dataset / training settings
 # -----------------------------------------------------------------------------
-PRECOMPUTE_N_TRAJECTORIES = 5000
+PRECOMPUTE_N_TRAJECTORIES = 80000
+PRECOMPUTE_SEED = 558644
+# PRECOMPUTE_SEED = 48148
+# PRECOMPUTE_SEED = 25683
+# PRECOMPUTE_SEED = 35475
 # PRECOMPUTE_SEED = 65438
 # PRECOMPUTE_SEED = 13874358
-PRECOMPUTE_SEED = 1314520
+# PRECOMPUTE_SEED = 1314520
 # PRECOMPUTE_SEED = 1234
 # PRECOMPUTE_SEED = 8925
 
 DATA_MODE = "precomputed"  # "precomputed" or "random_epoch"
 N_RANDOM_TRAJECTORIES_PER_EPOCH = 8
-RANDOM_SEED = 42
-N_EPOCHS = 10000
+# RANDOM_SEED = 42
+RANDOM_SEED = 4264
+N_EPOCHS = 15000
 LEARNING_RATE = 1.0e-3
-COSINE_ETA_MIN = 1.0e-6
-BATCH_SIZE = 4096
+COSINE_ETA_MIN = 1.0e-7
+BATCH_SIZE = 16384   # This is for value. pde term has its own batch size, see PDE_BATCH_SIZE below.
 VALIDATION_INTERVAL = 20
 NUM_WORKERS = 8
 USE_PIN_MEMORY = True
@@ -102,14 +118,35 @@ ALLOW_DEVICE = True
 # Frozen-coefficient PINN settings
 # -----------------------------------------------------------------------------
 PDE_ENABLED = True
-PDE_LOSS_WEIGHT = 1.0e-4
-PDE_WEIGHT_WARMUP_EPOCHS = 2500
-PDE_START_EPOCH = 500
+PDE_LOSS_WEIGHT = 1.0e-2
+PDE_WEIGHT_WARMUP_EPOCHS = 4000
+PDE_START_EPOCH = 1000
+# Use a fraction of the value batch size for PDE loss. This is for time efficiency, 
+# since the PDE loss is expensive to compute. 
+PDE_BATCH_RATIO = 16  
+PDE_BATCH_SIZE = BATCH_SIZE // PDE_BATCH_RATIO
 # Scale physical fraction-rate residuals to roughly O(1). Dataset Gamma values
 # are stored in 1/Myr code-time units.
+# Deprecated since v4.0: PDE_*_RATE_REF are replaced by GAMMA_*_REF.
+# And this normalisation is not included. Since the characteristic time scales vary widely.
 PDE_HI_RATE_REF = GAMMA_HI_REF
 PDE_HEI_RATE_REF = GAMMA_HEI_REF
 PDE_HEII_RATE_REF = GAMMA_HEII_REF
+
+# Soft initial-condition loss.
+# t=0 is already present once in the ordinary normalized value loss.
+# This controls the additional IC term.
+IC_LOSS_ENABLED = True
+IC_LOSS_WEIGHT = 5.0
+
+
+# Physical-coordinate supervised loss.
+# IMPORTANT: train_pinn_v8.py applies this only to HI, HeI and HeII.
+# Internal energy u is NOT included.
+PHYSICAL_LOSS_ENABLED = True
+PHYSICAL_LOSS_WEIGHT = 10.0
+PHYSICAL_LOSS_START_EPOCH = 8000
+PHYSICAL_LOSS_WARMUP_EPOCHS = 2000
 
 # Validation plotting only; validation loss still uses the full validation set.
 VALIDATION_PLOT_N_SAMPLES = 10

@@ -119,6 +119,87 @@ class ChemistryPINN(nn.Module):
 
         return y
 
+class ChemistryPINN_no_constraint(nn.Module):
+    def __init__(
+        self,
+        hidden_dim=128,
+        n_hidden_layers=4,
+        activation=nn.Tanh,
+        normalizer=None,
+    ):
+        super().__init__()
+
+        self.input_dim = len(INPUT_NAMES)
+        self.output_dim = len(OUTPUT_NAMES)
+
+        self.normalizer = normalizer or IdentityNormalizer()
+
+        layers = [nn.Linear(self.input_dim, hidden_dim), activation()]
+
+        for _ in range(n_hidden_layers - 1):
+            layers += [nn.Linear(hidden_dim, hidden_dim), activation()]
+
+        layers.append(nn.Linear(hidden_dim, self.output_dim))
+
+        self.net = nn.Sequential(*layers)
+
+    def forward(self, x):
+        """
+        Parameters
+        ----------
+        x : Tensor, shape (N, 12)
+            Columns follow INPUT_NAMES.
+
+        Returns
+        -------
+        y : Tensor, shape (N, 4)
+            [HI, HeI, HeII, u]
+
+        Notes
+        -----
+        """
+        x_norm = self.normalizer(x)
+
+        raw = self.net(x_norm)
+
+        return raw
+
+
+class ResidualBlock(nn.Module):
+    def __init__(self, hidden_dim):
+        super().__init__()
+
+        self.linear1 = nn.Linear(hidden_dim, hidden_dim)
+        self.linear2 = nn.Linear(hidden_dim, hidden_dim)
+        self.activation = nn.Tanh()
+
+    def forward(self, x):
+        h = self.activation(self.linear1(x))
+        h = self.linear2(h)
+        return x + h
+
+
+class ChemistryPINN_residual(nn.Module):
+    def __init__(self, input_dim=12, output_dim=4,
+                 hidden_dim=64, n_blocks=3):
+        super().__init__()
+
+        self.input_layer = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.Tanh(),
+        )
+
+        self.blocks = nn.Sequential(
+            *[ResidualBlock(hidden_dim) for _ in range(n_blocks)]
+        )
+
+        self.output_layer = nn.Linear(hidden_dim, output_dim)
+
+    def forward(self, x):
+        h = self.input_layer(x)
+        h = self.blocks(h)
+        return self.output_layer(h)
+
 
 def time_derivative(model, x):
     """

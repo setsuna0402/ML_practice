@@ -107,7 +107,7 @@ def parse_args() -> argparse.Namespace:
         "-O",
         "--output-dir",
         type=Path,
-        default=Path("./trained_results_v4_a/residual_results_epoch_9960"),
+        default=Path("./trained_results_v5_b/residual_results_epoch_6240"),
         help="Output directory.",
     )
 

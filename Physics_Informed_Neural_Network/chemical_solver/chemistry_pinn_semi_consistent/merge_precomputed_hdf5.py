@@ -5,9 +5,9 @@ import numpy as np
 # ---------------------------------------------------------------------
 # Files to merge
 # ---------------------------------------------------------------------
-FILE_A = "grackle_relaxed_training_data_5000_a.h5"
-FILE_B = "grackle_relaxed_training_data_5000_b.h5"
-OUTPUT_FILE = "grackle_relaxed_training_data_merged_10000.h5"
+FILE_A = "grackle_relaxed_piecewise_uniform_training_data_5000_a.h5"
+FILE_B = "grackle_relaxed_piecewise_uniform_training_data_5000_b.h5"
+OUTPUT_FILE = "grackle_relaxed_piecewise_uniform_training_data_merged_10000.h5"
 
 
 GROUPS_TO_MERGE = ("initial_condition", "value", "pde")
