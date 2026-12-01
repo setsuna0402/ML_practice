@@ -1,0 +1,1 @@
+根據參考資料，若要使用A100高級GPU，需要訂閱「Colab Pro+」。   參考資料中提到，Colab Pro+ 訂閱方案提供 L4 / A100（優先）的 GPU 型號，而 Colab Pro 則提供 T4 / L4（優先）的 GPU 型號。因此，只有 Colab Pro+ 訂閱用戶才能優先使用 A100 GPU。

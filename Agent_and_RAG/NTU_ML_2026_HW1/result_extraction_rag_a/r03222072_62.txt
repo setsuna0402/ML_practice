@@ -1,0 +1,1 @@
+Linux kernel 的 Completely Fair Scheduler (CFS) 使用紅黑樹（red-black tree）資料結構來儲存排程相關資訊。CFS 透過紅黑樹將可排程的实体（sched_entity）按執行時間進行排序，以實現公平的 CPU 資源分配。紅黑樹的節點（rb_node）根據執行時間（以納秒為單位）進行索引，並用於快速查找和更新排程資訊。

@@ -1,0 +1,1 @@
+Linux kernel 中的 Completely Fair Scheduler (CFS) 用來儲存排程相關資訊的資料結構是 **紅黑樹（Red-Black Tree）**。  CFS 透過紅黑樹來維護就緒隊列（run queue），並根據各個 Process 的 **虛擬時間（virtual time）** 來進行排程。紅黑樹的結構讓 CFS 可以高效地找到當前應該執行的 Process，並在插入、刪除和查找時保持 O(log n) 的時間複雜度。  總結來說，CFS 使用 **紅黑樹** 來儲存排程相關資訊。

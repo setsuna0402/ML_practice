@@ -1,0 +1,26 @@
+Simple examples to illustrate how RAG works.
+We have a set of questions. Some of them are hard to be answered without external information.
+Here we test three different RAG methods to observe how RAG methods affect the quality of answering.
+
+A) Naive RAG
+We search the whole question without simplfying.
+
+question -> google -> question and information -> LLM
+
+B) Keyword extraction
+We use the LLM to extract the keywords of the questions.
+
+question -> LLM -> keywords -> google -> question and information -> LLM
+
+C) Keyword and question extraction
+We use the LLM to read the questions first and requst it to analysis the real questions by filtering irrelevant information.
+Then, we use the LLM to find the keywords for the true questions.
+
+question -> LLM -> real question -> LLM -> keywords -> google -> real question and information -> LLM
+
+
+Note:
+google search python doesn't work now. We use ddgs or firecrawl to search the information.
+
+
+

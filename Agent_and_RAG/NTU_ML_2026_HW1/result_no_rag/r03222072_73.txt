@@ -1,0 +1,1 @@
+在 Google Colab 的訂閱制中，若要使用 A100 高級 GPU，需要訂閱「Colab Pro+」。   「Colab Pro+」提供更高階的 GPU 類型，包括 A100，而「Colab Pro」則僅提供較舊的 GPU 類型，如 T4 或 V100。   因此，若想使用 A100 GPU，必須選擇「Colab Pro+」訂閱。

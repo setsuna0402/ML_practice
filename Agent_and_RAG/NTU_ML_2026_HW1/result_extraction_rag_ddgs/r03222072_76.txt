@@ -1,0 +1,1 @@
+根據參考資料，Neuro-sama最初的Live2D模型是使用VTube Studio的「桃瀨日和／桃瀬ひより」角色。

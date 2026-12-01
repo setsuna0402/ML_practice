@@ -1,0 +1,1 @@
+該論文中提出的模型名稱為「Blind Speech Model (BSM)」。
