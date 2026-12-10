@@ -10,7 +10,8 @@ PROJECT_DIR = Path("./")
 GRACKLE_DATA_FILE = PROJECT_DIR / "CloudyData_UVB=HM2012.h5"
 # PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_training_data_merged_10000.h5"
 # PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_lhs_training_data_80000_e+f+g+h.h5"
-PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_piecewise_lhs_training_data_1000_test.h5"
+# PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_piecewise_lhs_training_data_25000_d.h5"
+PRECOMPUTED_DATA_FILE = PROJECT_DIR / "grackle_piecewise_lhs_validate_data_5000.h5"
 VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_lhs_validate_5000.h5"  # Set to None to generate validation trajectories on the fly.
 # VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_validate_data.h5"  # Set to None to generate validation trajectories on the fly.
 # VALIDATION_DATA_FILE = PROJECT_DIR / "grackle_relaxed_piecewise_uniform_training_data_merged_10000.h5"  # Set to None to generate validation trajectories on the fly.
@@ -103,8 +104,13 @@ FRACTION_NORM_MAX = 2.0
 # -----------------------------------------------------------------------------
 # Dataset / training settings
 # -----------------------------------------------------------------------------
-PRECOMPUTE_N_TRAJECTORIES = 1000
-PRECOMPUTE_SEED = 684314358
+PRECOMPUTE_N_TRAJECTORIES = 5000
+PRECOMPUTE_SEED = 5438143743
+# PRECOMPUTE_SEED = 4135438143
+# PRECOMPUTE_SEED = 374646843
+# PRECOMPUTE_SEED = 23143813
+# PRECOMPUTE_SEED = 18743438
+# PRECOMPUTE_SEED = 684314358
 # PRECOMPUTE_SEED = 558644
 # PRECOMPUTE_SEED = 48148
 # PRECOMPUTE_SEED = 25683
